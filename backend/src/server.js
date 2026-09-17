@@ -46,10 +46,10 @@ app.get('/api/health', (_request, response) => {
   const dbState = mongoose.connection.readyState;
   // 0=disconnected, 1=connected, 2=connecting, 3=disconnecting
   const dbStatus = ['disconnected', 'connected', 'connecting', 'disconnecting'][dbState] || 'unknown';
-  const isHealthy = dbState === 1;
+  const isHealthy = dbState === 1 || dbState === 2;
   response
     .status(isHealthy ? 200 : 503)
-    .json({ status: isHealthy ? 'ok' : 'degraded', db: dbStatus });
+    .json({ status: dbState === 1 ? 'ok' : 'initializing', db: dbStatus });
 });
 
 app.use('/api/admin', adminRoutes);

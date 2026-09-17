@@ -48,48 +48,59 @@ export async function apiRequest(path, options = {}) {
 }
 
 /**
- * Fetches all public portfolio data in a single request.
- * The backend returns { profile, projects, skills, achievements, certificates }.
+ * Fetches all public portfolio data with cold-start resilience.
+ * Incorporates a 35-second timeout and up to 2 retries with backoff
+ * to reliably handle Render Free cold boots.
+ * If backend is offline, gracefully returns null to preserve static fallback.
  */
 export async function getPortfolioData() {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 3000);
+  const maxRetries = 2;
+  const timeoutMs = 35000; // 35 seconds to allow Render cold boot
 
-  try {
-    const result = await apiRequest('/api/portfolio', { signal: controller.signal });
-    clearTimeout(timeoutId);
-    return result;
-  } catch (err) {
-    clearTimeout(timeoutId);
-    // If backend is waking up or slow, return null silently to use instant static fallback
-    return null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const result = await apiRequest('/api/portfolio', { signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (result && typeof result === 'object') {
+        return result;
+      }
+    } catch (err) {
+      clearTimeout(timeoutId);
+      
+      // If we haven't reached max retries, wait and retry
+      if (attempt < maxRetries) {
+        const delayMs = (attempt + 1) * 2000; // 2s, then 4s
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      
+      // All retries exhausted — return null to use instant static fallback
+      return null;
+    }
   }
+
+  return null;
 }
 
 export async function sendContactMessage(payload) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 30000);
+  const timeoutId = setTimeout(() => controller.abort(), 35000);
 
   try {
-    const response = await fetch('/api/contact', {
+    const body = await apiRequest('/api/contact', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: payload,
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
-
-    const contentType = response.headers.get('content-type') || '';
-    const body = contentType.includes('application/json') ? await response.json() : null;
-
-    if (!response.ok) {
-      throw new Error(body?.message || `Request failed with status ${response.status}`);
-    }
     return body;
   } catch (error) {
     clearTimeout(timeoutId);
     if (error.name === 'AbortError') {
-      throw new Error('Connection timed out. Please try again.');
+      throw new Error('Connection timed out. The server took too long to respond.');
     }
     throw error;
   }
